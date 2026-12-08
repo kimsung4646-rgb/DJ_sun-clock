@@ -60,13 +60,16 @@ function paintShadow(c,solar,angle){
 
 }
 const compassX=250.535,compassY=76.1125,compassRadius=28.9;
+// Bearings on the 2000 px top scan, measured from the centre of the rotating card.
+const cardAngleAtNorth=Math.atan2(1091-compassX*4,compassY*4-313.82)
+                      -Math.atan2(996.10-compassX*4,compassY*4-85.59);
 function model(c,x,y,s,angle,N,solar){
  if(!textures[0].naturalWidth)return;
  c.save();c.translate(x,y);c.scale(s,s);c.rotate(angle);c.scale(Math.SQRT2/2,Math.SQRT2/2);c.translate(-250,-250);
  c.save();outline(c,corners);c.shadowColor='#2a313c55';c.shadowBlur=6;c.shadowOffsetY=3;c.fillStyle='#363947';c.fill();c.restore();
  c.save();outline(c,corners);c.clip();printTop(c);c.restore();
  c.save();c.beginPath();c.arc(compassX,compassY,compassRadius,0,tau);c.clip();c.translate(compassX,compassY);
- c.rotate(shownNorth-north+N-angle-Math.PI/2);c.translate(-compassX,-compassY);printTop(c);c.restore();
+ c.rotate(shownNorth-north+N-angle-cardAngleAtNorth);c.translate(-compassX,-compassY);printTop(c);c.restore();
  c.save();outline(c,[[252.14, 130.77], [320.77, 149.14], [371.43, 199.71], [387.61, 270.83], [370.75, 339.36], [318.07, 390.64], [249.58, 409.34], [181.45, 390.77], [130.85, 340.26], [111.33, 269.47], [130.1, 200.18], [179.39, 150.28]]);c.clip();
  c.fillStyle='#a7aeaa';c.fillRect(100,120,300,300);
  function miniLine(samples,color){const pts=samples.filter(v=>v[2]>=0).map(([east,north,up])=>[250-138*east,265+138*north]);if(pts.length>1)path(c,pts,null,color,1)}
@@ -214,7 +217,7 @@ function resize(){
 }
 function draw3D(){
  if(!ready)return;
- bladeMount.rotation.y=southernMount()?pi:0;box.rotation.y=-orientation;compassDisk.parent.rotation.y=-(shownNorth-orientation-Math.PI/2);
+ bladeMount.rotation.y=southernMount()?pi:0;box.rotation.y=-orientation;compassDisk.parent.rotation.y=-(shownNorth-orientation-cardAngleAtNorth);
  let [e,n,z]=sun(t),co=Math.cos(north),si=Math.sin(north);
  let light=V(e*co+n*si,z,e*si-n*co);
  keyLight.target.position.copy(box.position);keyLight.target.updateMatrixWorld();keyLight.position.copy(light).multiplyScalar(9).add(box.position);keyLight.visible=z>0;keyLight.castShadow=showShadow()&&z>0;
