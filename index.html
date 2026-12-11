@@ -72,8 +72,8 @@ function model(c,x,y,s,angle,N,solar){
  c.rotate(shownNorth-north+N-angle-cardAngleAtNorth);c.translate(-compassX,-compassY);printTop(c);c.restore();
  c.save();outline(c,[[252.14, 130.77], [320.77, 149.14], [371.43, 199.71], [387.61, 270.83], [370.75, 339.36], [318.07, 390.64], [249.58, 409.34], [181.45, 390.77], [130.85, 340.26], [111.33, 269.47], [130.1, 200.18], [179.39, 150.28]]);c.clip();
  c.fillStyle='#a7aeaa';c.fillRect(100,120,300,300);
- function miniLine(samples,color){const pts=samples.filter(v=>v[2]>=0).map(([east,north,up])=>[250-138*east,265+138*north]);if(pts.length>1)path(c,pts,null,color,1)}
- for(let h=5;h<20;h++)miniLine(Array.from({length:61},(_,i)=>sun(h*60,(i*3-90)*rad)),'#b9a468');
+ function miniLine(samples,color,width=1){const pts=samples.filter(v=>v[2]>=0).map(([east,north,up])=>[250-138*east,265+138*north]);if(pts.length>1)path(c,pts,null,color,width)}
+ for(let h=5;h<20;h++)miniLine(Array.from({length:61},(_,i)=>sun(h*60,(i*3-90)*rad)),'#e3a814',2.8);
  for(let j=-3;j<=3;j++)miniLine(Array.from({length:81},(_,i)=>sun(i*18,23.44*rad*Math.sin(j*pi/6))),'#708a79');
  if(showShadow())paintShadow(c,solar,N-angle);
  const blade=bladeInBowl().map(photoPoint);
@@ -133,12 +133,59 @@ const scaleLines=new THREE.Group(), bladeMount=new THREE.Group();
 const hourNames=['묘시','진시','사시','오시','미시','신시','유시'];
 const hourMaps=hourNames.map(name=>{const canvas=document.createElement('canvas');canvas.width=192;canvas.height=80;const c=canvas.getContext('2d');c.fillStyle='#f2e28c';c.font='bold 60px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillText(name,96,40);return imageMapForText(canvas)});
 function imageMapForText(canvas){const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;return map}
+// Screen-space stroke keeps the hour marks legible across zoom and display densities.
+const dialViewport=new THREE.Vector2(1,1);
+function hourStroke(points){
+ const vertices=[],tangents=[],sides=[],indices=[];
+ for(let i=0;i<points.length;i++){
+  const tangent=points[Math.min(i+1,points.length-1)].clone().sub(points[Math.max(0,i-1)]).normalize();
+  for(const side of [-1,1]){
+   vertices.push(points[i].toArray());tangents.push(...tangent.toArray());sides.push(side);
+  }
+  const k=2*i;
+  if(i)indices.push(k-2,k-1,k,k,k-1,k+1);
+ }
+ const strip=geometry(vertices,null,indices);
+ strip.setAttribute('along',new THREE.Float32BufferAttribute(tangents,3));
+ strip.setAttribute('edge',new THREE.Float32BufferAttribute(sides,1));
+ const ink=new THREE.ShaderMaterial({
+  uniforms:{screenSize:{value:dialViewport}},polygonOffset:true,polygonOffsetFactor:-1.6,polygonOffsetUnits:-2,side:THREE.DoubleSide,transparent:true,depthWrite:false,
+  vertexShader:`
+   uniform vec2 screenSize;
+   attribute vec3 along;
+   attribute float edge;
+   varying float across;
+   void main(){
+    vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    vec4 d=projectionMatrix*modelViewMatrix*vec4(along,0.);
+    vec2 axis=(d.xy*p.w-p.xy*d.w)*screenSize;
+    vec2 normal=vec2(-axis.y,axis.x)/max(length(axis),0.00001);
+    p.xy+=normal*edge*3.6*p.w/screenSize;
+    gl_Position=p;
+    across=edge;
+   }`,
+  fragmentShader:`
+   varying float across;
+   void main(){
+    float x=abs(across);
+    vec3 gold=mix(vec3(1.,0.84,0.13),vec3(0.56,0.35,0.025),smoothstep(0.24,0.84,x));
+    gl_FragColor=vec4(gold,1.-smoothstep(0.46,1.,x));
+   }`
+ });
+ const stroke=new THREE.Mesh(strip,ink);stroke.renderOrder=1;scaleLines.add(stroke);
+}
 function rebuildScales(){ // Project the hour and seasonal curves onto the same faceted surface as the shadow.
  const surfaceRay=new THREE.Raycaster(),surface=new THREE.Mesh(bowlMesh.geometry,bowlMesh.material);
  for(const line of [...scaleLines.children]){scaleLines.remove(line);if(!line.isSprite)line.geometry.dispose();line.material.dispose()}
  function trace(samples,color){
   let points=[];
-  function finish(){if(points.length>1)scaleLines.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color})));points=[]}
+  function finish(){
+   if(points.length>1){
+    if(color===undefined)hourStroke(points);
+    else scaleLines.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color})));
+   }
+   points=[];
+  }
   for(const [east,north,up] of samples){
    if(up<-.000001){if(points.length)finish();continue}
    surfaceRay.set(bowlCenter,V(-east,-Math.max(.00001,up),north).normalize());
@@ -147,7 +194,7 @@ function rebuildScales(){ // Project the hour and seasonal curves onto the same 
   }
   finish();
  }
- for(let h=5;h<=19;h++)trace(Array.from({length:181},(_,i)=>sun(h*60,(i-90)*rad)),0xc1ae6d);
+ for(let h=5;h<=19;h++)trace(Array.from({length:181},(_,i)=>sun(h*60,(i-90)*rad)));
  for(let j=-6;j<=6;j++)trace(Array.from({length:241},(_,i)=>sun(i*6,23.44*rad*Math.sin(j*pi/12))),j%3===0?0x23734c:0x709b7d);
  for(let i=0;i<hourNames.length;i++){
   const hour=(6+2*i)*60;
@@ -209,10 +256,10 @@ function start3D(){
  Object.assign(keyLight.shadow.camera,{left:-3.8,right:3.8,top:3.8,bottom:-3.8,near:.1,far:22});keyLight.shadow.camera.updateProjectionMatrix();keyLight.shadow.normalBias=.003;keyLight.shadow.bias=-.00025;
  const fill=new THREE.DirectionalLight(0xe6f3ff,.52);fill.position.set(-4,5,3);scene.add(fill);
  const floor=mesh(scene,new THREE.PlaneGeometry(150,150),new THREE.ShadowMaterial({opacity:.17}));floor.rotation.x=-pi/2;floor.position.y=floorY-.005;floor.receiveShadow=true;floorShadow=floor;
- buildModel();box.traverse(obj=>{if(obj.isMesh&&obj!==shadowDot&&obj.parent!==bladeMount)labelBlockers.push(obj)});controls=new OrbitControls(camera,el);controls.enablePan=false;controls.minDistance=3.2;controls.maxDistance=17;controls.minPolarAngle=.035;controls.maxPolarAngle=pi-.035;controls.target.set(0,0,0);controls.update();controls.addEventListener('change',draw3D);ready=true;resize();dates()
+ buildModel();box.traverse(obj=>{if(obj.isMesh&&obj.parent!==scaleLines&&obj!==shadowDot&&obj.parent!==bladeMount)labelBlockers.push(obj)});controls=new OrbitControls(camera,el);controls.enablePan=false;controls.minDistance=3.2;controls.maxDistance=17;controls.minPolarAngle=.035;controls.maxPolarAngle=pi-.035;controls.target.set(0,0,0);controls.update();controls.addEventListener('change',draw3D);ready=true;resize();dates()
 }
 function resize(){
- if(!ready)return;let w=el.clientWidth,h=el.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=2*Math.atan(Math.tan(37*rad/2)/Math.min(1,camera.aspect))*180/pi;
+ if(!ready)return;let w=el.clientWidth,h=el.clientHeight;renderer.setSize(w,h,false);dialViewport.set(w,h);camera.aspect=w/h;camera.fov=2*Math.atan(Math.tan(37*rad/2)/Math.min(1,camera.aspect))*180/pi;
  camera.setViewOffset(w,h,0,-h*.025,w,h);camera.updateProjectionMatrix();render()
 }
 function draw3D(){
